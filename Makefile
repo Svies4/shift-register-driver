@@ -1,0 +1,1 @@
+obj-$(CONFIG_GPIO_SHIFT_REGISTER_DRIVER) += gpio_shift_register_driver.o

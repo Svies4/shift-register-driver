@@ -1,0 +1,5 @@
+config GPIO_SHIFT_REGISTER_DRIVER
+    tristate "Support for shift register controll thru GPIO"
+    depends on GPIOLIB
+    help
+      This is my shift register driver
