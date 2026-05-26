@@ -1,0 +1,1 @@
+obj-$(CONFIG_SHIFT_REGISTER_DRIVER) += shift_register_driver.o

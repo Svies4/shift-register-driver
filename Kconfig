@@ -1,0 +1,5 @@
+config SHIFT_REGISTER_DRIVER
+    tristate "Support for shift register controll thru SPI"
+    depends on SPI
+    help
+      This is my shift register driver
