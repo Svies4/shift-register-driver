@@ -1,11 +1,11 @@
 #include <linux/module.h>
-#include <linux/spi/spi.h>
 #include <linux/fs.h>
+#include <linux/of.h>
 #include <linux/cdev.h>
 #include <linux/device.h>
-#include <linux/mutex.h>
+#include <linux/platform_device.h>
+#include <linux/gpio/consumer.h>
 #include <linux/slab.h>
-#include <linux/uaccess.h>
 
 #define MAX_USER_INPUT 8
 
@@ -13,24 +13,26 @@ static dev_t dev_nr;
 static struct cdev my_cdev;
 static struct class *my_class = NULL;
 static struct device *device_node;
-static struct spi_device *spi_client;
+static struct gpio_desc *MOSI, *SCK, *CS;
 
 static DEFINE_MUTEX(state_mutex);
-static u8 current_state = 0x00;
 
 static int send_byte(u8 val)
 {
-    int ret;
-    
-    if (!spi_client) return -ENODEV;
+    int i;
+    gpiod_set_value(CS, 1);
+    for (i = 7; i >= 0; i--) {
+        int bit = (val >> i) & 1;
 
-    ret = spi_write(spi_client, &val, 1);
-    if (ret < 0) {
-        pr_err("shift_register_driver: Failed to send SPI data (err: %d)\n", ret);
-        return ret;
+        if (bit == 1) {
+            gpiod_set_value(MOSI, 1);
+        } else {
+            gpiod_set_value(MOSI, 0);
+        }
+        gpiod_set_value(SCK, 1);
+        gpiod_set_value(SCK, 0);
     }
-    
-    current_state = val;
+    gpiod_set_value(CS, 0);
     return 0;
 }
 
@@ -74,20 +76,26 @@ static const struct file_operations fops = {
     .write = write
 };
 
-static int probe(struct spi_device *spi)
+static int probe(struct platform_device *pdev)
 {
-    struct device *dev = &spi->dev;
+    struct device *dev = &pdev->dev;
     int status = 0;
 
-    spi->bits_per_word = 8;
-    status = spi_setup(spi);
-
-    if (status) {
-        pr_err("shift_register_driver - Failed to setup SPI\n");
-        return status;
-    }
-
-    spi_client = spi;
+    MOSI = devm_gpiod_get(dev, "mosi", GPIOD_OUT_LOW);
+    if (IS_ERR(MOSI)) {
+		dev_err(dev, "err MOSI\n");
+		return PTR_ERR(MOSI);
+	}
+    SCK = devm_gpiod_get(dev, "sck", GPIOD_OUT_LOW);
+    if (IS_ERR(SCK)) {
+		dev_err(dev, "err SCK\n");
+		return PTR_ERR(SCK);
+	}
+    CS = devm_gpiod_get(dev, "cs", GPIOD_OUT_HIGH);
+    if (IS_ERR(CS)) {
+		dev_err(dev, "err CS\n");
+		return PTR_ERR(CS);
+	}
 
     status = alloc_chrdev_region(&dev_nr, 0, 1, "shift_register_driver");
     if (status) {
@@ -114,6 +122,7 @@ static int probe(struct spi_device *spi)
     }
 
     dev_info(dev, "Driver loaded successfully (Major %d)\n", MAJOR(dev_nr));
+
     return 0;
 
 delete_class:
@@ -121,16 +130,14 @@ delete_class:
 delete_cdev:
     cdev_del(&my_cdev);
 free_devnr:
-    spi_client = NULL;
     unregister_chrdev_region(dev_nr, 1);
     return status;
 }
 
-static int remove(struct spi_device *spi)
+static int remove(struct platform_device *pdev)
 {
     mutex_lock(&state_mutex);
     send_byte(0x00);
-    spi_client = NULL;
     mutex_unlock(&state_mutex);
 
     device_destroy(my_class, dev_nr);
@@ -142,28 +149,21 @@ static int remove(struct spi_device *spi)
 }
 
 static const struct of_device_id shift_register_driver_matches[] = {
-    { .compatible = "juliusINC,shift_register_driver", },
+    { .compatible = "juliusINC,sn595_gpio_driver", },
     {},
 };
 MODULE_DEVICE_TABLE(of, shift_register_driver_matches);
 
-static const struct spi_device_id shift_register_driver_id[] = {
-    { "shift_register_driver", 0 },
-    {}
-};
-MODULE_DEVICE_TABLE(spi, shift_register_driver_id);
-
-static struct spi_driver shift_register_driver = {
+static struct platform_driver shift_register_driver = {
     .driver = {
         .name = "shift_register_driver",
         .of_match_table = shift_register_driver_matches,
     },
     .probe = probe,
     .remove = remove,
-    .id_table = shift_register_driver_id,
 };
 
-module_spi_driver(shift_register_driver);
+module_platform_driver(shift_register_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Julius");
